@@ -3260,36 +3260,38 @@ function renderHistoryHulls(gd, claims) {
   html += '</tbody></table>';
   return html;
 }
-
 function renderHistoryBattle(gd, claims, gameId) {
   const prizes = gd.prizes || [];
   const consolation = gd.consolation_prize || '';
 
-  claims = claims.slice().sort((a, b) => (b.score - a.score) || ((a.time_taken||Infinity) - (b.time_taken||Infinity)));
+  // Compute from raw placements/attacks, not the stored score.
+  // Tiebreak: who locked in first.
+  const details = (typeof battleComputeDetails === 'function' ? battleComputeDetails(claims) : [])
+    .sort((a, b) => (b.score - a.score) ||
+      (new Date(a.claim.claimed_at || 0) - new Date(b.claim.claimed_at || 0)));
 
   let html = `<div style="display:flex;gap:16px;flex-wrap:wrap;align-items:center;margin-bottom:12px;">
     <div style="font-size:10px;color:var(--text2);">Grid: <span style="color:var(--accent3);">10×10</span></div>
-    <div style="font-size:10px;color:var(--text2);">Players: <span style="color:var(--accent3);">${claims.length}</span></div>
+    <div style="font-size:10px;color:var(--text2);">Players: <span style="color:var(--accent3);">${details.length}</span></div>
     ${consolation ? `<div style="font-size:10px;color:var(--text2);">Consolation: <span style="color:var(--orange);">${consolation}</span></div>` : ''}
     ${gameId ? `<a href="replay.html?game=${encodeURIComponent(gameId)}" target="_blank" class="btn btn-sm" style="margin-left:auto;color:var(--accent3);border-color:var(--accent3);text-decoration:none;">▶ WATCH REPLAY</a>` : ''}
   </div>`;
 
-  if (!claims.length) return html + '<div style="font-size:10px;color:var(--text3);">No submissions yet.</div>';
+  if (!details.length) return html + '<div style="font-size:10px;color:var(--text3);">No submissions yet.</div>';
 
   html += '<table class="admin-table"><thead><tr><th>RANK</th><th>PLAYER</th><th>SCORE</th><th>TIME TAKEN</th><th>PRIZE</th></tr></thead><tbody>';
-  claims.forEach((c, i) => {
+  details.forEach((d, i) => {
+    const c = d.claim;
     const rankLabel  = i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : `#${i+1}`;
     const inTop      = i < prizes.length;
     const prize      = inTop ? prizes[i] : (consolation || '—');
     const prizeColor = inTop ? 'var(--accent3)' : consolation ? 'var(--orange)' : 'var(--text3)';
     const timeSec    = c.time_taken ? Math.round(c.time_taken / 1000) + 's' : '—';
-    const breakdown  = c.battle_attack_score != null
-      ? ` <span style="color:var(--text3);font-size:9px;">(atk ${c.battle_attack_score}${c.battle_bonus ? ` +${c.battle_bonus} bonus` : ''})</span>`
-      : '';
     html += `<tr style="${inTop ? 'background:rgba(0,212,255,0.04);' : ''}">
       <td style="font-family:'Orbitron',monospace;font-size:13px;">${rankLabel}</td>
       <td style="color:var(--text);">${c.username}<br><span style="color:var(--text3);font-size:9px;font-family:'Share Tech Mono',monospace;">${c.game_user_id}</span></td>
-      <td style="color:var(--accent3);font-family:'Orbitron',monospace;">${c.score ?? '?'}${breakdown}</td>
+      <td style="color:var(--accent3);font-family:'Orbitron',monospace;">${d.score}
+        <span style="color:var(--text3);font-size:9px;">(atk ${d.attackScore}${d.reflectorBonus ? ` +${d.reflectorBonus} bonus` : ''})</span></td>
       <td style="font-size:10px;color:var(--text2);">${timeSec}</td>
       <td style="color:${prizeColor};font-size:11px;">${prize}</td>
     </tr>`;
@@ -3302,34 +3304,20 @@ function renderHistoryBattle(gd, claims, gameId) {
     prizes.forEach((p, i) => {
       const rl = i === 0 ? '🥇 1st' : i === 1 ? '🥈 2nd' : i === 2 ? '🥉 3rd' : `#${i+1}`;
       html += `<div style="display:flex;gap:10px;padding:7px 12px;border-bottom:1px solid rgba(0,212,255,0.08);font-size:10px;">
-        <span style="min-width:44px;color:var(--accent3);">${rl}</span>
-        <span style="color:#ffe8aa;">${p}</span>
-      </div>`;
+        <span style="min-width:44px;color:var(--accent3);">${rl}</span><span style="color:#ffe8aa;">${p}</span></div>`;
     });
     if (consolation) html += `<div style="display:flex;gap:10px;padding:7px 12px;font-size:10px;background:rgba(255,107,53,0.04);">
-      <span style="min-width:44px;color:var(--orange);">rest</span>
-      <span style="color:#ffe8aa;">${consolation}</span>
-    </div>`;
+      <span style="min-width:44px;color:var(--orange);">rest</span><span style="color:#ffe8aa;">${consolation}</span></div>`;
     html += '</div>';
   }
 
-  // ── Detailed audit log: exactly what each player placed and attacked,
-  //    and what landed on their cards, so the admin can verify the score math. ──
-  if (typeof battleComputeDetails === 'function') {
-    const details = battleComputeDetails(claims);
-    const detailCards = details
-      .slice()
-      .sort((a, b) => (b.claim.score - a.claim.score) || 0)
-      .map(d => renderBattleDetailCard(d))
-      .join('');
-    html += `<div style="margin-top:18px;">
-      <div class="battle-detail-toggle" style="display:flex;align-items:center;gap:6px;cursor:pointer;margin-bottom:10px;" onclick="toggleBattleDetailList(this)">
-        <span class="arrow-indicator" style="color:var(--accent3);font-size:11px;">▸</span>
-        <span style="font-size:9px;letter-spacing:2px;color:var(--accent3);">DETAILED PLACEMENT &amp; ATTACK LOG — VERIFY SCORING</span>
-      </div>
-      <div class="battle-detail-list" style="display:none;">${detailCards}</div>
-    </div>`;
-  }
+  html += `<div style="margin-top:18px;">
+    <div style="display:flex;align-items:center;gap:6px;cursor:pointer;margin-bottom:10px;" onclick="toggleBattleDetailList(this)">
+      <span class="arrow-indicator" style="color:var(--accent3);font-size:11px;">▸</span>
+      <span style="font-size:9px;letter-spacing:2px;color:var(--accent3);">DETAILED PLACEMENT &amp; ATTACK LOG — VERIFY SCORING</span>
+    </div>
+    <div class="battle-detail-list" style="display:none;">${details.map(renderBattleDetailCard).join('')}</div>
+  </div>`;
 
   return html;
 }
@@ -3373,13 +3361,13 @@ function renderBattleDetailCard(d) {
   return `<div style="background:var(--bg3);border:1px solid var(--border2);border-radius:4px;padding:12px 14px;margin-bottom:10px;">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
       <span style="color:var(--text);font-size:11px;">${c.username} <span style="color:var(--text3);font-size:9px;font-family:'Share Tech Mono',monospace;">(${c.game_user_id})</span></span>
-      <span style="color:var(--accent3);font-family:'Orbitron',monospace;font-size:12px;">${c.score ?? d.score} pts</span>
+      <span style="color:var(--accent3);font-family:'Orbitron',monospace;font-size:12px;">${d.score} pts</span>
     </div>
     <div style="font-size:9px;letter-spacing:1px;color:var(--text3);margin:6px 0 2px;">PLACEMENT</div>
     ${placementRows}
-    <div style="font-size:9px;letter-spacing:1px;color:var(--text3);margin:8px 0 2px;">ATTACKS (${d.attacksDetail.length}/3) — attack score = ${c.battle_attack_score ?? d.attackScore}</div>
+    <div style="font-size:9px;letter-spacing:1px;color:var(--text3);margin:8px 0 2px;">ATTACKS (${d.attacksDetail.length}/3) — attack score = ${d.attackScore}</div>
     ${attackRows}
-    <div style="font-size:9px;letter-spacing:1px;color:var(--text3);margin:8px 0 2px;">HITS TAKEN ON THEIR CARDS — reflector bonus = +${c.battle_bonus ?? d.reflectorBonus}</div>
+    <div style="font-size:9px;letter-spacing:1px;color:var(--text3);margin:8px 0 2px;">HITS TAKEN ON THEIR CARDS — reflector bonus = +${d.reflectorBonus}</div>
     ${hitRows}
   </div>`;
 }
